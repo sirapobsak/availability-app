@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>เช็คเวลาว่าง</title>
+  <link rel="stylesheet" href="style.css">
+  <meta name="theme-color" content="#6366f1">
+</head>
+<body>
+<div class="app">
+  <header class="header">
+    <a href="/" class="back-btn" title="หน้าแรก">&#8592;</a>
+    <h1 id="event-name">กำลังโหลด...</h1>
+    <button class="icon-btn" id="refresh-btn" title="รีเฟรชผลรวม">&#8635;</button>
+  </header>
+
+  <div class="tabs">
+    <button class="tab active" data-tab="submit">✏️ ลงเวลาว่าง</button>
+    <button class="tab" data-tab="results">📊 ดูผลรวม</button>
+  </div>
+
+  <!-- ── Submit tab ───────────────────────────────── -->
+  <div id="tab-submit" class="tab-content active">
+    <div class="name-section">
+      <label for="user-name">ชื่อของคุณ</label>
+      <input type="text" id="user-name" placeholder="กรอกชื่อ..." maxlength="50" autocomplete="off">
+    </div>
+
+    <div class="grid-hint">
+      <span class="legend-box" style="background:#10b981"></span>&nbsp;ว่าง
+      <span class="legend-box" style="background:#f1f5f9;border:1px solid #e2e8f0;margin-left:8px"></span>&nbsp;ไม่ว่าง
+      <span style="margin-left:10px;color:#94a3b8">· แตะหรือลากเพื่อเลือก</span>
+    </div>
+
+    <div class="grid-wrapper">
+      <div class="grid-scroll">
+        <table class="time-grid" id="submit-grid"></table>
+      </div>
+    </div>
+
+    <div class="actions">
+      <button class="btn-primary" id="submit-btn">💾 บันทึกเวลาว่าง</button>
+    </div>
+
+    <div id="submit-success" class="success-msg hidden">
+      ✅ บันทึกแล้ว! ส่งลิงก์นี้ให้เพื่อนๆ มาลงด้วยนะ
+      <button class="copy-link-btn" id="copy-link-btn">📋 คัดลอกลิงก์</button>
+    </div>
+  </div>
+
+  <!-- ── Results tab ──────────────────────────────── -->
+  <div id="tab-results" class="tab-content">
+    <div class="respondents" id="resp-section">
+      <div class="resp-header" id="resp-header">กำลังโหลด...</div>
+      <div class="resp-chips" id="resp-chips"></div>
+    </div>
+
+    <div class="results-legend">
+      <div class="leg-item">
+        <div class="leg-sq" style="background:#f1f5f9;border:1px solid #e2e8f0"></div>ไม่มีใครว่าง
+      </div>
+      <div class="leg-item">
+        <div class="leg-sq" style="background:#6ee7b7"></div>บางคนว่าง
+      </div>
+      <div class="leg-item">
+        <div class="leg-sq" style="background:#065f46"></div>ทุกคนว่าง
+      </div>
+    </div>
+
+    <div class="grid-wrapper">
+      <div class="grid-scroll">
+        <table class="time-grid" id="results-grid"></table>
+      </div>
+    </div>
+
+    <div id="best-times-section"></div>
+  </div>
+</div>
+
+<script>
+const DAYS_TH  = ['อา','จ','อ','พ','พฤ','ศ','ส'];
+const MONTHS_S = ['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.',
+                  'ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'];
+
+const params  = new URLSearchParams(location.search);
+const eventId = params.get('id');
+if (!eventId) location.href = '/';
+
+let eventData = null;
+let selectedSlots = new Set();
+let isDragging = false, dragVal = false;
+
+// ── Helpers ─────────────────────────────────────────
+function fmtDate(ds) {
+  const [y,m,d] = ds.split('-').map(Number);
+  const date = new Date(y, m-1, d);
+  return { dayName: DAYS_TH[date.getDay()], day: d, month: MONTHS_S[m-1] };
+}
+
+function makeTimes(sh, eh) {
+  const t = [];
+  for (let h=sh; h<eh; h++) {
+    t.push(`${String(h).padStart(2,'0')}:00`);
+    t.push(`${String(h).padStart(2,'0')}:30`);
+  }
+  return t;
+}
+
+function slotKey(date, time) { return `${date}T${time}`; }
+
+// ── Build submit grid ────────────────────────────────
+function buildSubmitGrid(ev) {
+  const times = makeTimes(ev.startHour, ev.endHour);
+  let html = '<thead><tr><th class="corner"></th>';
+  for (const ds of ev.dates) {
+    const {dayName,day,month} = fmtDate(ds);
+    html += `<th class="date-col">
+      <div class="date-header">
+        <div class="day-name">${dayName}</div>
+        <div class="day-num">${day}</div>
+        <div class="month">${month}</div>
+      </div>
+      <button class="all-day-btn" data-date="${ds}">ว่างทั้งวัน</button>
+    </th>`;
+  }
+  html += '</tr></thead><tbody>';
+  for (const time of times) {
+    html += `<tr><td class="time-label">${time.endsWith(':00') ? time : ''}</td>`;
+    for (const ds of ev.dates) {
+      html += `<td class="slot" data-slot="${slotKey(ds,time)}"></td>`;
+    }
+    html += '</tr>';
+  }
+  html += '</tbody>';
+  document.getElementById('submit-grid').innerHTML = html;
+  setupDrag();
+  setupAllDay();
+}
+
+// ── Build results grid ───────────────────────────────
+function buildResultsGrid(ev) {
+  const times = makeTimes(ev.startHour, ev.endHour);
+  let html = '<thead><tr><th class="corner"></th>';
+  for (const ds of ev.dates) {
+    const {dayName,day,month} = fmtDate(ds);
+    html += `<th class="date-col">
+      <div class="date-header">
+        <div class="day-name">${dayName}</div>
+        <div class="day-num">${day}</div>
+        <div class="month">${month}</div>
+      </div>
+    </th>`;
+  }
+  html += '</tr></thead><tbody>';
+  for (const time of times) {
+    html += `<tr><td class="time-label">${time.endsWith(':00') ? time : ''}</td>`;
+    for (const ds of ev.dates) {
+      html += `<td class="result-cell" data-slot="${slotKey(ds,time)}"></td>`;
+    }
+    html += '</tr>';
+  }
+  html += '</tbody>';
+  document.getElementById('results-grid').innerHTML = html;
+}
+
+// ── Heatmap color ────────────────────────────────────
+function heatColor(count, total) {
+  if (!total || !count) return '#f1f5f9';
+  const r = count / total;
+  if (r >= 1)   return '#065f46';
+  if (r >= 0.8) return '#059669';
+  if (r >= 0.6) return '#10b981';
+  if (r >= 0.4) return '#34d399';
+  if (r >= 0.2) return '#6ee7b7';
+  return '#a7f3d0';
+}
+
+// ── Update results display ───────────────────────────
+function updateResults(responses) {
+  const total = responses.length;
+
+  // count per slot
+  const counts = {}, names = {};
+  for (const r of responses) {
+    for (const slot of r.slots) {
+      counts[slot] = (counts[slot]||0) + 1;
+      (names[slot] = names[slot]||[]).push(r.name);
+    }
+  }
+
+  // paint cells
+  document.querySelectorAll('.result-cell').forEach(cell => {
+    const slot = cell.dataset.slot;
+    const c = counts[slot]||0;
+    const ratio = total ? c/total : 0;
+    cell.style.background = heatColor(c, total);
+    cell.style.color = ratio >= 0.6 ? 'white' : '#374151';
+    cell.textContent = c || '';
+    cell.title = c
+      ? `ว่าง: ${names[slot].join(', ')} (${c}/${total} คน)`
+      : 'ไม่มีใครว่าง';
+    cell.classList.toggle('all-avail', c === total && total > 0);
+  });
+
+  // respondents
+  document.getElementById('resp-header').textContent = `${total} คน ตอบแล้ว`;
+  document.getElementById('resp-chips').innerHTML = responses
+    .map(r => `<div class="resp-chip">${r.name}</div>`).join('');
+
+  renderBestTimes(counts, names, total);
+}
+
+// ── Best times ───────────────────────────────────────
+function t2min(t) { const [h,m]=t.split(':').map(Number); return h*60+m; }
+function min2t(m) { return `${String(~~(m/60)).padStart(2,'0')}:${String(m%60).padStart(2,'0')}`; }
+
+function groupTimes(times) {
+  const sorted = [...times].sort();
+  const ranges = [];
+  if (!sorted.length) return ranges;
+  let start = sorted[0], prev = sorted[0];
+  for (let i=1; i<sorted.length; i++) {
+    if (t2min(sorted[i]) - t2min(prev) === 30) { prev = sorted[i]; }
+    else { ranges.push({start, end: min2t(t2min(prev)+30)}); start = prev = sorted[i]; }
+  }
+  ranges.push({start, end: min2t(t2min(prev)+30)});
+  return ranges;
+}
+
+function renderBestTimes(counts, names, total) {
+  const el = document.getElementById('best-times-section');
+  if (!total) { el.innerHTML=''; return; }
+
+  const allSlots = Object.entries(counts).filter(([,c])=>c===total).map(([s])=>s).sort();
+  const maxC     = Math.max(0, ...Object.values(counts));
+  const topSlots = Object.entries(counts).filter(([,c])=>c===maxC).map(([s])=>s).sort();
+
+  const isAll   = allSlots.length > 0;
+  const pool    = isAll ? allSlots : topSlots;
+  const title   = isAll
+    ? '🌟 เวลาที่ทุกคนว่างพร้อมกัน'
+    : `⭐ เวลาที่มีคนว่างมากที่สุด (${maxC}/${total} คน)`;
+
+  // group by date
+  const byDate = {};
+  for (const slot of pool) {
+    const [ds,time] = slot.split('T');
+    (byDate[ds]=byDate[ds]||[]).push(time);
+  }
+
+  let items = '';
+  for (const [ds, times] of Object.entries(byDate)) {
+    const {dayName,day,month} = fmtDate(ds);
+    const ranges = groupTimes(times);
+    for (const rng of ranges) {
+      const badge = isAll
+        ? `<span class="best-time-all">ทุกคนว่าง ✓</span>`
+        : `<span class="best-time-count">${maxC}/${total} คน</span>`;
+      items += `<div class="best-time-item">
+        <span>${dayName} ${day} ${month} &nbsp;|&nbsp; ${rng.start} – ${rng.end}</span>
+        ${badge}
+      </div>`;
+    }
+  }
+
+  if (!items) {
+    el.innerHTML = `<div class="best-times"><div class="no-overlap">ยังไม่มีข้อมูลเพียงพอ</div></div>`;
+    return;
+  }
+
+  el.innerHTML = `<div class="best-times">
+    <div class="best-times-title">${title}</div>
+    ${items}
+  </div>`;
+}
+
+// ── Drag interaction ─────────────────────────────────
+function setupDrag() {
+  const grid = document.getElementById('submit-grid');
+
+  function cell(x, y) {
+    const el = document.elementFromPoint(x,y);
+    return el?.classList.contains('slot') ? el : null;
+  }
+  function toggle(c, val) {
+    if (!c) return;
+    c.classList.toggle('available', val);
+    val ? selectedSlots.add(c.dataset.slot) : selectedSlots.delete(c.dataset.slot);
+  }
+
+  grid.addEventListener('mousedown', e => {
+    const c = e.target.closest('.slot');
+    if (!c) return;
+    isDragging = true;
+    dragVal = !c.classList.contains('available');
+    toggle(c, dragVal);
+    e.preventDefault();
+  });
+  grid.addEventListener('mousemove', e => {
+    if (!isDragging) return;
+    toggle(e.target.closest('.slot'), dragVal);
+  });
+  document.addEventListener('mouseup', () => { isDragging = false; });
+
+  grid.addEventListener('touchstart', e => {
+    const t = e.touches[0];
+    const c = cell(t.clientX, t.clientY);
+    if (!c) return;
+    isDragging = true;
+    dragVal = !c.classList.contains('available');
+    toggle(c, dragVal);
+  }, {passive:true});
+  grid.addEventListener('touchmove', e => {
+    if (!isDragging) return;
+    const t = e.touches[0];
+    toggle(cell(t.clientX, t.clientY), dragVal);
+  }, {passive:true});
+  document.addEventListener('touchend', () => { isDragging = false; });
+}
+
+// ── All-day buttons ──────────────────────────────────
+function setupAllDay() {
+  document.querySelectorAll('.all-day-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const ds = btn.dataset.date;
+      const cells = [...document.querySelectorAll(`.slot[data-slot^="${ds}T"]`)];
+      const allOn = cells.every(c => c.classList.contains('available'));
+      const next  = !allOn;
+      cells.forEach(c => {
+        c.classList.toggle('available', next);
+        next ? selectedSlots.add(c.dataset.slot) : selectedSlots.delete(c.dataset.slot);
+      });
+      btn.classList.toggle('all-on', next);
+      btn.textContent = next ? 'ยกเลิกทั้งวัน' : 'ว่างทั้งวัน';
+    });
+  });
+}
+
+// ── Load event ───────────────────────────────────────
+async function loadEvent() {
+  try {
+    const r = await fetch(`/api/events/${eventId}`);
+    if (!r.ok) throw new Error();
+    eventData = await r.json();
+
+    document.getElementById('event-name').textContent = eventData.name;
+    document.title = `${eventData.name} - เช็คเวลาว่าง`;
+
+    buildSubmitGrid(eventData);
+    buildResultsGrid(eventData);
+    updateResults(eventData.responses);
+
+    // restore saved state
+    const savedName  = localStorage.getItem(`name_${eventId}`);
+    const savedSlots = localStorage.getItem(`slots_${eventId}`);
+    if (savedName)  document.getElementById('user-name').value = savedName;
+    if (savedSlots) {
+      selectedSlots = new Set(JSON.parse(savedSlots));
+      selectedSlots.forEach(slot => {
+        const c = document.querySelector(`.slot[data-slot="${slot}"]`);
+        if (c) c.classList.add('available');
+      });
+    }
+  } catch {
+    document.getElementById('event-name').textContent = 'ไม่พบกิจกรรมนี้';
+    document.getElementById('tab-submit').innerHTML =
+      '<div style="padding:32px;text-align:center;color:#94a3b8">ลิงก์อาจหมดอายุหรือไม่ถูกต้อง</div>';
+  }
+}
+
+async function loadResults() {
+  try {
+    const r = await fetch(`/api/events/${eventId}`);
+    const data = await r.json();
+    updateResults(data.responses);
+  } catch { /* silently fail */ }
+}
+
+// ── Submit availability ──────────────────────────────
+document.getElementById('submit-btn').addEventListener('click', async () => {
+  const name = document.getElementById('user-name').value.trim();
+  if (!name) { alert('กรุณาใส่ชื่อก่อนนะ'); document.getElementById('user-name').focus(); return; }
+
+  if (selectedSlots.size === 0) {
+    if (!confirm('คุณไม่ได้เลือกเวลาว่างเลย\nยืนยันว่าไม่ว่างในทุกช่วงเวลาที่มี?')) return;
+  }
+
+  const btn = document.getElementById('submit-btn');
+  btn.disabled = true; btn.textContent = 'กำลังบันทึก...';
+
+  try {
+    const r = await fetch(`/api/events/${eventId}/respond`, {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ name, slots: [...selectedSlots] })
+    });
+    if (!r.ok) throw new Error();
+
+    localStorage.setItem(`name_${eventId}`, name);
+    localStorage.setItem(`slots_${eventId}`, JSON.stringify([...selectedSlots]));
+
+    const suc = document.getElementById('submit-success');
+    suc.classList.remove('hidden');
+    suc.scrollIntoView({behavior:'smooth'});
+    await loadResults();
+  } catch {
+    alert('เกิดข้อผิดพลาด กรุณาลองใหม่');
+  } finally {
+    btn.disabled = false; btn.textContent = '💾 บันทึกเวลาว่าง';
+  }
+});
+
+// copy link button in success message
+document.getElementById('copy-link-btn').addEventListener('click', () => {
+  navigator.clipboard.writeText(location.href).then(() => {
+    const btn = document.getElementById('copy-link-btn');
+    btn.textContent = '✓ คัดลอกแล้ว';
+    btn.classList.add('copied');
+    setTimeout(() => { btn.textContent = '📋 คัดลอกลิงก์'; btn.classList.remove('copied'); }, 2000);
+  });
+});
+
+// refresh button
+document.getElementById('refresh-btn').addEventListener('click', () => {
+  loadResults();
+  // visual feedback
+  const btn = document.getElementById('refresh-btn');
+  btn.style.opacity = '0.5';
+  setTimeout(() => btn.style.opacity = '', 500);
+});
+
+// ── Tabs ─────────────────────────────────────────────
+document.querySelectorAll('.tab').forEach(tab => {
+  tab.addEventListener('click', () => {
+    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+    document.querySelectorAll('.tab-content').forEach(c => c.classList.remove('active'));
+    tab.classList.add('active');
+    const id = tab.dataset.tab;
+    document.getElementById(`tab-${id}`).classList.add('active');
+    if (id === 'results') loadResults();
+  });
+});
+
+// ── Init ─────────────────────────────────────────────
+loadEvent();
+</script>
+</body>
+</html>

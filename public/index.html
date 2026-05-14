@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>เช็คเวลาว่าง</title>
+  <link rel="stylesheet" href="style.css">
+  <meta name="theme-color" content="#6366f1">
+</head>
+<body>
+<div class="app">
+  <div class="app-logo">
+    <div class="logo-icon">📅</div>
+    <h1>เช็คเวลาว่าง</h1>
+    <p>สร้างตารางให้เพื่อนๆ ลงเวลาว่าง<br>แล้วดูว่าวันไหนทุกคนว่างตรงกัน</p>
+  </div>
+
+  <div class="card">
+    <div class="form-group">
+      <label for="event-name">ชื่อกิจกรรม *</label>
+      <input type="text" id="event-name" placeholder="เช่น ซ้อมสันทนาการ, ทริปเที่ยว..." maxlength="100">
+    </div>
+
+    <div class="form-group">
+      <label>เลือกวัน * <span id="selected-count" style="font-weight:400;color:#6366f1"></span></label>
+      <div class="calendar-nav">
+        <button class="cal-nav-btn" id="prev-month">&#8249;</button>
+        <span class="cal-month-title" id="month-title"></span>
+        <button class="cal-nav-btn" id="next-month">&#8250;</button>
+      </div>
+      <div class="cal-grid" id="cal-grid"></div>
+      <div class="date-chips" id="date-chips">
+        <span class="chips-placeholder">ยังไม่ได้เลือกวัน</span>
+      </div>
+    </div>
+
+    <div class="form-group">
+      <label>ช่วงเวลาที่แสดงในตาราง</label>
+      <div class="time-range">
+        <select id="start-hour"></select>
+        <span class="sep">ถึง</span>
+        <select id="end-hour"></select>
+      </div>
+    </div>
+
+    <button class="btn-primary" id="create-btn">✨ สร้างตารางเวลาว่าง</button>
+  </div>
+
+  <!-- Share section (shown after creation) -->
+  <div class="share-section hidden" id="share-section">
+    <div class="share-title">✅ สร้างตารางแล้ว! ส่งลิงก์นี้ให้เพื่อนๆ</div>
+    <div class="share-link">
+      <input type="text" id="share-link-input" readonly>
+      <button class="copy-btn" id="copy-btn">คัดลอก</button>
+    </div>
+    <a id="go-btn" href="#" class="go-btn">เปิดตาราง →</a>
+  </div>
+</div>
+
+<script>
+const DAYS_TH = ['อา','จ','อ','พ','พฤ','ศ','ส'];
+const MONTHS_TH = ['มกราคม','กุมภาพันธ์','มีนาคม','เมษายน','พฤษภาคม','มิถุนายน',
+                   'กรกฎาคม','สิงหาคม','กันยายน','ตุลาคม','พฤศจิกายน','ธันวาคม'];
+const MONTHS_S  = ['ม.ค.','ก.พ.','มี.ค.','เม.ย.','พ.ค.','มิ.ย.',
+                   'ก.ค.','ส.ค.','ก.ย.','ต.ค.','พ.ย.','ธ.ค.'];
+
+let viewMonth = new Date();
+viewMonth.setDate(1);
+const selected = new Set();
+
+function toStr(d) {
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+}
+
+function renderCal() {
+  const y = viewMonth.getFullYear(), m = viewMonth.getMonth();
+  document.getElementById('month-title').textContent = `${MONTHS_TH[m]} ${y + 543}`;
+
+  const today = new Date(); today.setHours(0,0,0,0);
+  const firstDay = new Date(y, m, 1).getDay();
+  const days = new Date(y, m+1, 0).getDate();
+
+  let html = DAYS_TH.map(d=>`<div class="cal-hdr">${d}</div>`).join('');
+  for (let i=0; i<firstDay; i++) html += `<div class="cal-day cal-empty"></div>`;
+  for (let d=1; d<=days; d++) {
+    const date = new Date(y, m, d);
+    const ds = toStr(date);
+    const past = date < today;
+    let cls = 'cal-day';
+    if (past) cls += ' cal-disabled';
+    else if (selected.has(ds)) cls += ' cal-selected';
+    if (date.getTime()===today.getTime()) cls += ' cal-today';
+    html += `<div class="${cls}"${!past?` data-d="${ds}"`:''}>${d}</div>`;
+  }
+  document.getElementById('cal-grid').innerHTML = html;
+
+  // chips
+  const cnt = selected.size;
+  document.getElementById('selected-count').textContent = cnt ? `(${cnt} วัน)` : '';
+  const chips = document.getElementById('date-chips');
+  if (!cnt) {
+    chips.innerHTML = '<span class="chips-placeholder">ยังไม่ได้เลือกวัน</span>';
+  } else {
+    chips.innerHTML = [...selected].sort().map(ds => {
+      const [y,mo,d] = ds.split('-').map(Number);
+      const date = new Date(y,mo-1,d);
+      return `<div class="date-chip">${DAYS_TH[date.getDay()]} ${d} ${MONTHS_S[mo-1]}</div>`;
+    }).join('');
+  }
+}
+
+document.getElementById('prev-month').onclick = () => { viewMonth.setMonth(viewMonth.getMonth()-1); renderCal(); };
+document.getElementById('next-month').onclick = () => { viewMonth.setMonth(viewMonth.getMonth()+1); renderCal(); };
+
+document.getElementById('cal-grid').addEventListener('click', e => {
+  const ds = e.target.dataset.d;
+  if (!ds) return;
+  selected.has(ds) ? selected.delete(ds) : selected.add(ds);
+  renderCal();
+});
+
+function populateTimes() {
+  const s = document.getElementById('start-hour');
+  const e = document.getElementById('end-hour');
+  for (let h=0; h<=23; h++) {
+    const t = `${String(h).padStart(2,'0')}:00`;
+    s.insertAdjacentHTML('beforeend', `<option value="${h}">${t}</option>`);
+    e.insertAdjacentHTML('beforeend', `<option value="${h}">${t}</option>`);
+  }
+  s.value = '8'; e.value = '22';
+}
+
+document.getElementById('create-btn').addEventListener('click', async () => {
+  const name = document.getElementById('event-name').value.trim();
+  const dates = [...selected].sort();
+  const startHour = parseInt(document.getElementById('start-hour').value);
+  const endHour = parseInt(document.getElementById('end-hour').value);
+
+  if (!name) { alert('กรุณาใส่ชื่อกิจกรรม'); return; }
+  if (!dates.length) { alert('กรุณาเลือกอย่างน้อย 1 วัน'); return; }
+  if (startHour >= endHour) { alert('เวลาเริ่มต้องน้อยกว่าเวลาสิ้นสุด'); return; }
+
+  const btn = document.getElementById('create-btn');
+  btn.disabled = true;
+  btn.textContent = 'กำลังสร้าง...';
+
+  try {
+    const r = await fetch('/api/events', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ name, dates, startHour, endHour })
+    });
+    const { id } = await r.json();
+    const url = `${location.origin}/event.html?id=${id}`;
+    document.getElementById('share-link-input').value = url;
+    document.getElementById('go-btn').href = url;
+    const sec = document.getElementById('share-section');
+    sec.classList.remove('hidden');
+    sec.scrollIntoView({ behavior: 'smooth' });
+  } catch {
+    alert('เกิดข้อผิดพลาด กรุณาลองใหม่');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '✨ สร้างตารางเวลาว่าง';
+  }
+});
+
+document.getElementById('copy-btn').addEventListener('click', () => {
+  const val = document.getElementById('share-link-input').value;
+  navigator.clipboard.writeText(val).then(() => {
+    const btn = document.getElementById('copy-btn');
+    btn.textContent = '✓ แล้ว';
+    btn.classList.add('copied');
+    setTimeout(() => { btn.textContent = 'คัดลอก'; btn.classList.remove('copied'); }, 2000);
+  });
+});
+
+populateTimes();
+renderCal();
+</script>
+</body>
+</html>

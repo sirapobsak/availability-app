@@ -1,0 +1,12 @@
+{
+  "name": "availability-app",
+  "version": "1.0.0",
+  "description": "เช็คเวลาว่าง - ตารางนัดหมายสำหรับกลุ่มเพื่อน",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.18.2"
+  }
+}
